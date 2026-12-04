@@ -54,7 +54,14 @@ jobs:
       - name: Smoke test
         run: |
           docker run -d --name smoke -p 127.0.0.1:8000:8000 lab-queue:built
-          test "$(curl -fsS --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:8000/health)" = ok
+          for attempt in {1..20}; do
+            if body=$(curl -fsS --max-time 2 http://127.0.0.1:8000/health) && [[ "$body" == ok ]]; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs smoke
+          exit 1
       - if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
         run: docker save lab-queue:built | gzip > queue-image.tar.gz
       - if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
