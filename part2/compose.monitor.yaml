@@ -8,6 +8,7 @@ services:
       - prometheus-data:/prometheus
   db-exporter:
     image: oliver006/redis_exporter:v1.76.0
+    command: ["--connection-timeout=2s"]
     environment:
       REDIS_ADDR: redis://db:6379
       REDIS_PASSWORD: "${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}"
