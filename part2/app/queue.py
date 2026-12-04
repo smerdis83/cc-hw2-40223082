@@ -7,9 +7,14 @@ with a temporary directory, and do not start Docker.
 from __future__ import annotations
 
 import os
-import time
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+
+if os.name == "nt":
+    import msvcrt
+else:
+    import fcntl
+
 
 def clean_name(name: str) -> str:
     if not isinstance(name, str) or name.splitlines() != [name]:
@@ -22,6 +27,13 @@ def clean_name(name: str) -> str:
     except UnicodeEncodeError as error:
         raise ValueError("invalid name") from error
     return stripped
+
+
+def _lock(file) -> None:
+    if os.name == "nt":
+        msvcrt.locking(file.fileno(), msvcrt.LK_LOCK, 1)
+    else:
+        fcntl.flock(file, fcntl.LOCK_EX)
 
 
 def _read(path: Path) -> list[str]:
@@ -46,22 +58,37 @@ def _store(path: Path, names: list[str]) -> None:
 
 
 def join(path: str | Path, name: str) -> int:
-    """Unprotected read-modify-write used for the concurrency comparison."""
+    """Append one person and return the ticket number.
+
+    The ticket number is how many names are in the file after this join.
+    Strip spaces around the name before storing it.
+    Raise ValueError, and do not create or change the file, when the
+    stripped name is empty, longer than 40 characters, or the original
+    name contains a newline.
+    """
     name = clean_name(name)
     path = Path(path)
-    names = _read(path)
-    time.sleep(0.03)
-    names.append(name)
-    _store(path, names)
-    return len(names)
+    with path.with_suffix(".lock").open("a+b") as lock:
+        _lock(lock)
+        names = _read(path)
+        names.append(name)
+        _store(path, names)
+        return len(names)
 
 
 def take(path: str | Path) -> str:
-    """Unprotected dequeue used for the concurrency comparison."""
+    """Remove and return the first name.
+
+    Raise LookupError when the file is missing or has no names.
+    """
     path = Path(path)
-    names = _read(path)
-    if not names:
+    if not path.parent.is_dir():
         raise LookupError("empty")
-    name = names.pop(0)
-    _store(path, names)
-    return name
+    with path.with_suffix(".lock").open("a+b") as lock:
+        _lock(lock)
+        names = _read(path)
+        if not names:
+            raise LookupError("empty")
+        name = names.pop(0)
+        _store(path, names)
+        return name
